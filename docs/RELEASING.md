@@ -31,6 +31,8 @@ manually; it does not replace the top-level PyPI publishing step.
    from the same reviewed source. Required builds must succeed before publication.
    The matrix contains 30 wheels (six Python versions across three native OS
    targets and two Linux ARM targets) plus one source distribution.
+   Native macOS jobs use the `macos-15` ARM64 runner. Check the wheel tags for
+   the package's macOS deployment minimum.
 4. Publish the GitHub release with its artifacts.
 5. Publish that artifact set to PyPI using trusted publishing from the top-level
    `pypi.yml` job and the existing `pypi` GitHub environment.
