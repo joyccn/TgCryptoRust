@@ -317,6 +317,11 @@ Existing code that imports `tgcrypto` can remain unchanged.
 
 ## Development
 
+For a uv-managed interpreter, uv 0.13.12 provides a CPython 3.15.2 build
+with the OpenSSL 3.5.10 security update. After updating uv, use
+`uv python install --reinstall 3.15.2` to refresh an existing managed
+3.15.2 installation. [uv 0.13.12 release notes](https://github.com/astral-sh/uv/releases/tag/0.13.12)
+
 ```bash
 # Set up environment
 uv sync --frozen --python 3.15.2

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Update `zeroize` to 1.9.2 and refresh 13 compatible transitive Rust
+  dependencies. Rust 1.89 remains the minimum.
+- Update the GitHub release action to v3.0.5 and document the Python tooling
+  refresh for the OpenSSL 3.5.10 managed CPython build.
 - Select the AES backend once per CBC encryption or CTR slice and use its
   parallel width for CTR and CBC decryption, with a short CTR path for VAES.
 - Validate both mutable CTR carry buffers before writing either one, including

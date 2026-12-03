@@ -1,5 +1,52 @@
 # Dependency refresh and compatibility review
 
+## Maintenance after 2.0.1
+
+`zeroize` 1.9.2 is the runtime dependency update. It adds `zeroize_bytes`,
+optimizes slice wiping, and uses `core::hint::black_box` in its optimization
+barrier on targets without stable inline assembly. The existing `Zeroizing`
+and `ZeroizeOnDrop` uses compile unchanged. The crate still supports Rust 1.85,
+and the workspace passed its locked Rust 1.89 check.
+[zeroize changelog](https://github.com/RustCrypto/utils/blob/zeroize-v1.9.2/zeroize/CHANGELOG.md)
+
+The 13 changed transitive Rust dependencies are in Criterion's development
+dependency graph. Their release notes and source changes were checked against
+the locked feature set.
+
+| Dependency | Update | Compatibility review |
+| --- | --- | --- |
+| anstyle | 1.0.14 → 1.0.15 | Metadata and lint cleanup. [Changelog](https://github.com/rust-cli/anstyle/blob/88429fc3375ea2fa02eefbb4951dd3d6eb92c319/crates/anstyle/CHANGELOG.md) |
+| cc and find-msvc-tools | 1.11.2 → 1.12.0 and 0.1.15 → 0.1.16 | `cc` now honors `CPPFLAGS` and corrects MSVC named archives and ARM64EC linker flags. Tool discovery fixes null COM strings and enumeration handling. [cc changelog](https://github.com/rust-lang/cc-rs/blob/cc-v1.12.0/CHANGELOG.md) · [MSVC fix](https://github.com/rust-lang/cc-rs/pull/2119) |
+| clap, clap_builder, and clap_lex | 4.6.7 → 4.6.10 for clap and clap_builder, 1.1.1 → 1.1.2 for clap_lex | Lower argument parsing overhead. Criterion leaves the affected derive features disabled. The clap_lex changes concern packaging and development dependencies. [Clap changelog](https://github.com/clap-rs/clap/blob/54fac10c7b2287eed9eff478105f86dc69aaf0a4/CHANGELOG.md) · [clap_lex changelog](https://github.com/clap-rs/clap/blob/db86ef6eccb2ed5ae16d3035982907692ecb10ef/clap_lex/CHANGELOG.md) |
+| pin-project-lite | 0.2.17 → 0.2.19 | Replaces the yanked version and corrects validation of incompatible pinned-drop and projection options. [Changelog](https://github.com/taiki-e/pin-project-lite/blob/v0.2.19/CHANGELOG.md) |
+| regex, regex-automata, and regex-syntax | 1.13.1 → 1.13.2, 0.4.18 → 0.4.19, and 0.8.11 → 0.8.12 | Fixes match boundaries, engine panics, alternation offsets, and parser and decoder edge cases. The unstable `Pattern` feature is disabled. [Changelog](https://github.com/rust-lang/regex/blob/4226f214c56e584304520adb9080bcc4c792390e/CHANGELOG.md) |
+| walkdir | 2.5.0 → 2.5.1 | Improves symlink-cycle detection when following links above the root. [Upstream source](https://github.com/BurntSushi/walkdir/blob/c00aa730c3e58ebe9677052c5f123f80d53fc9ff/src/lib.rs) |
+| zerocopy and zerocopy-derive | 0.8.63 → 0.8.66 | Corrects cast invariants, source-preserving errors, and a generated marker collision. [Release comparison](https://github.com/google/zerocopy/compare/v0.8.63...v0.8.66) |
+
+The other direct dependencies and build tools already match the current stable
+versions checked on crates.io and PyPI: RustCrypto AES 0.9.4, PyO3 0.30.1,
+Rayon 1.12.0, Criterion 0.8.2, Maturin 1.16.0, and the patchelf Python
+distribution 0.19.3.0. CPython 3.15.2 remains the development interpreter.
+The uv 0.13.12 managed rebuild incorporates OpenSSL 3.5.10.
+[uv release notes](https://github.com/astral-sh/uv/releases/tag/0.13.12)
+
+`softprops/action-gh-release` 3.0.5 regenerates release notes on reruns with
+`generate_release_notes: true`, including after manual edits, and
+deduplicates overlapping asset matches. The workflow deliberately requests
+generated notes and uses a single asset glob. The other action pins already
+match current stable upstream refs. Actionlint 1.7.12 passed all workflows.
+[Action release notes](https://github.com/softprops/action-gh-release/releases/tag/v3.0.5)
+
+Local Linux validation passed Rustfmt, Clippy, Rust 1.89, and 30 tests each with
+hardware and forced-software AES. Separately installed wheels passed 38 tests
+on CPython 3.15.2 and 36 on 3.10.22, with two expected Python 3.12+ buffer-hook
+skips on 3.10. The source distribution includes the refreshed lockfile and
+typing files. Cargo Audit 0.23.0 reported zero vulnerabilities or warnings
+across 93 locked crates against 1,597 advisories.
+[RustSec database revision](https://github.com/RustSec/advisory-db/tree/9afcb8773b181437b23d6cb3bed67e416adb0e66)
+
+## Refresh for 2.0.1
+
 This update checked crates.io's authoritative sparse index and PyPI package
 metadata for the latest non-yanked stable versions. GitHub Action releases and
 their resolved commit pins were checked against the upstream repositories.
