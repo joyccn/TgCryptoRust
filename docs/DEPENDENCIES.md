@@ -1,6 +1,6 @@
 # Dependency refresh and compatibility review
 
-## Maintenance after 2.0.1
+## Dependency refresh for 2.1.0
 
 `zeroize` 1.9.2 is the runtime dependency update. It adds `zeroize_bytes`,
 optimizes slice wiping, and uses `core::hint::black_box` in its optimization

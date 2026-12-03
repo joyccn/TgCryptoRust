@@ -1,7 +1,7 @@
 # Security and Telegram compatibility
 
-This policy describes the 2.0.x implementation. Report suspected vulnerabilities
-in any version privately; use 2.0.x for the fixes described below.
+This policy describes the 2.1.x implementation. Report suspected
+vulnerabilities in any version privately.
 
 TgCryptoRust provides AES-256 block primitives and IGE, CTR, and CBC modes. It
 does not implement MTProto sessions, key exchange, TL schemas, or TDLib's API.

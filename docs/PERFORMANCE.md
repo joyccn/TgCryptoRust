@@ -30,7 +30,7 @@ The `preexpanded` group reuses a key and output buffer. Other groups include key
 expansion and allocation. Sizes include small messages and bulk transfers rather
 than only very large buffers.
 
-## Backend-width batching after 2.0.1
+## 2.1.0 AES backend batching
 
 CBC encryption selects the backend once and carries the chaining block through
 the loop. CBC decryption uses the backend's bulk API to decrypt directly into

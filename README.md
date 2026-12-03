@@ -352,6 +352,18 @@ uv build --wheel
 
 ## Changelog
 
+### 2.1.0
+
+- Use the AES backend's parallel width for CTR and CBC decryption, and select
+  the backend once per CBC encryption call.
+- Validate mutable CTR carry buffers together before writing back. Zeroize the
+  retained Python IGE chaining state on drop.
+- Update `zeroize` to 1.9.2 and refresh the locked development dependencies.
+- Add protocol-focused OpenSSL fixtures for MTProto 2, CDN ranges, and Passport.
+
+See the [full 2.1.0 changelog](CHANGELOG.md#210) and
+[performance measurements](docs/PERFORMANCE.md#210-aes-backend-batching).
+
 ### 2.0.0
 
 - Ship precise Python type hints for both import names without runtime wrappers.

@@ -1,6 +1,6 @@
 # Dependency and implementation review
 
-## Review after 2.0.1
+## Review for 2.1.0
 
 The review started from tag `v2.0.1` (`323f1e3`). The Telegram guide was
 checked against TDLib `d18edaa`, including client/server IGE framing, the

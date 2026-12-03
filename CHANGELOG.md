@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 - Update `zeroize` to 1.9.2 and refresh 13 compatible transitive Rust
   dependencies. Rust 1.89 remains the minimum.
@@ -14,6 +14,7 @@
   Python IGE chaining state when its stream object is dropped.
 - Clarify MTProto 2, obfuscated TCP, CDN and Passport integration and add
   independent OpenSSL fixtures for the Telegram cipher inputs.
+- Include staged and untracked edits in the benchmark's working-tree metadata.
 
 ## 2.0.1
 

@@ -12,8 +12,8 @@ guides when their claims or commands change.
 2. Run Rustfmt, Clippy, the core hardware/software tests, and the Rust 1.89 check.
    Build/install a wheel and run the Python suite; verify typing files are in
    wheels and the source distribution. Validate workflow YAML with Actionlint.
-3. Commit to `master`, push it, and check the GitHub CI run for that exact commit.
-   A previous green run does not validate a newer commit.
+3. Push the release commit to `master` and wait for its GitHub CI run to pass.
+   Verify that the run's head SHA matches the commit to be tagged.
 4. Check that the intended version tag does not already exist. Create an
    annotated `v<version>` tag on the reviewed commit and push it without force.
 
