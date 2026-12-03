@@ -12,7 +12,7 @@
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::sync::critical_section::with_critical_section;
+use pyo3::sync::critical_section::{with_critical_section, with_critical_section2};
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tgcryptors_core::AES_BLOCK_SIZE;
@@ -115,18 +115,35 @@ impl<'py> ByteArraySource<'py> {
         value.cast::<PyByteArray>().ok().map(Self::new).transpose()
     }
 
+    fn check_write_back_len(&self, len: usize) -> PyResult<()> {
+        // A subclass's buffer export may leave its underlying bytearray unpinned.
+        if self.array.len() != len {
+            return Err(PyRuntimeError::new_err(
+                "CTR state buffer was resized during cipher operation",
+            ));
+        }
+        Ok(())
+    }
+
     fn write_back(&self, value: &[u8]) -> PyResult<()> {
         with_critical_section(self.array.as_any(), || {
-            // A real check also protects against unusual bytearray subclasses
-            // whose buffer exporter does not pin the underlying bytearray.
-            if self.array.len() != value.len() {
-                return Err(PyRuntimeError::new_err(
-                    "CTR state buffer was resized during cipher operation",
-                ));
-            }
+            self.check_write_back_len(value.len())?;
             // SAFETY: the critical section excludes concurrent mutation, and
             // no Python code is called while the short-lived slice is used.
             unsafe { self.array.as_bytes_mut() }.copy_from_slice(value);
+            Ok(())
+        })
+    }
+
+    fn write_back_pair(&self, value: &[u8], other: &Self, other_value: &[u8]) -> PyResult<()> {
+        with_critical_section2(self.array.as_any(), other.array.as_any(), || {
+            // Check both lengths before committing either part of the CTR carry.
+            self.check_write_back_len(value.len())?;
+            other.check_write_back_len(other_value.len())?;
+            // SAFETY: both arrays are locked and the short-lived mutable
+            // slices are used one at a time without calling Python code.
+            unsafe { self.array.as_bytes_mut() }.copy_from_slice(value);
+            unsafe { other.array.as_bytes_mut() }.copy_from_slice(other_value);
             Ok(())
         })
     }
@@ -329,11 +346,11 @@ fn ctr256_encrypt<'py>(
         (iv_arr, state_val)
     })?;
 
-    if let Some(source) = iv_source {
-        source.write_back(&next_iv[..])?;
-    }
-    if let Some(source) = state_source {
-        source.write_back(&[next_state])?;
+    match (iv_source, state_source) {
+        (Some(iv), Some(state)) => iv.write_back_pair(&next_iv[..], &state, &[next_state])?,
+        (Some(iv), None) => iv.write_back(&next_iv[..])?,
+        (None, Some(state)) => state.write_back(&[next_state])?,
+        (None, None) => {}
     }
 
     Ok(bytes)
@@ -521,7 +538,8 @@ impl Ctr256 {
 #[pyclass(module = "tgcryptors")]
 struct Ige256 {
     key: tgcryptors_core::ExpandedKey,
-    iv: [u8; 32],
+    // The second half retains the last plaintext block of the stream.
+    iv: Zeroizing<[u8; 32]>,
 }
 
 #[pymethods]
@@ -541,7 +559,7 @@ impl Ige256 {
         Ok(Ige256 {
             // RustCrypto's opaque AES key already holds both round schedules.
             key: tgcryptors_core::ExpandedKey::new_encrypt(&key_arr),
-            iv: iv_arr,
+            iv: Zeroizing::new(iv_arr),
         })
     }
 
@@ -558,14 +576,14 @@ impl Ige256 {
     fn encrypt<'py>(&mut self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
         ensure_block_aligned(data)?;
         let ek = &self.key;
-        let mut iv_arr = self.iv;
+        let mut iv_arr = *self.iv;
 
         let (res, next_iv) = execute_zerocopy(py, data.len(), move |dest| {
             tgcryptors_core::ige256_encrypt_into_ek(data, ek, &mut iv_arr, dest);
             iv_arr
         })?;
 
-        self.iv = next_iv;
+        *self.iv = next_iv;
         Ok(res)
     }
 
@@ -582,14 +600,14 @@ impl Ige256 {
     fn decrypt<'py>(&mut self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
         ensure_block_aligned(data)?;
         let dk = &self.key;
-        let mut iv_arr = self.iv;
+        let mut iv_arr = *self.iv;
 
         let (res, next_iv) = execute_zerocopy(py, data.len(), move |dest| {
             tgcryptors_core::ige256_decrypt_into_ek(data, dk, &mut iv_arr, dest);
             iv_arr
         })?;
 
-        self.iv = next_iv;
+        *self.iv = next_iv;
         Ok(res)
     }
 }
@@ -650,7 +668,9 @@ impl Cbc256 {
 }
 
 /// Native TgCryptoRust Python extension module.
-#[pymodule]
+// Mutable buffer access requires the GIL. Free-threaded access through aliased
+// views has not been validated by the supported interpreter matrix.
+#[pymodule(gil_used = true)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", VERSION)?;
     m.add_function(wrap_pyfunction!(ige256_encrypt, m)?)?;

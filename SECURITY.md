@@ -16,17 +16,21 @@ supported CPUs or its constant-time fixsliced software implementation. This
 removes those table-based cache-timing paths; it is not a formal security audit
 or a guarantee against every hardware or application side channel.
 
-Expanded AES schedules and owned temporary key copies are zeroized when dropped.
+Expanded AES schedules, owned temporary key copies and the retained Python
+`Ige256` chaining state are zeroized when dropped.
 The library cannot erase caller-owned Python `bytes`, all compiler/register
 copies, returned plaintext, swap, or crash dumps. Keep key lifetimes short and
 protect process memory in the application.
 
 Python `bytearray` arguments are snapshotted before native processing. Mutable
-IV/state and data retain buffer exports that prevent resizing during processing
-and CTR state write-back. Small key snapshots use fixed-size arrays; after a key
-has been copied, its caller-owned buffer need not remain exported.
+IV/state and data retain buffer exports during processing and CTR state
+write-back. The built-in exporter prevents resizing while leased. If a subclass
+exports other storage, write-back checks both target lengths before updating
+the carry. Small key snapshots use fixed-size arrays, so the key buffer can be
+released immediately after copying.
 Do not share a stream object or mutable CTR IV/state between unsynchronized
 operations. Exports do not prevent another thread overwriting existing bytes.
+The Python extension declares that it requires the GIL.
 
 ## Protocol responsibilities
 

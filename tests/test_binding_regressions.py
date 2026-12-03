@@ -51,6 +51,27 @@ class BindingRegressionTests(unittest.TestCase):
                     if isinstance(value, bytearray):
                         value.append(0)
 
+    @unittest.skipUnless(sys.version_info >= (3, 12), "Python buffer hooks require 3.12+")
+    def test_resized_state_subclass_does_not_advance_iv(self):
+        class State(bytearray):
+            def __buffer__(self, flags):
+                # A subclass can return a view that does not pin its storage.
+                return memoryview(bytearray(1))
+
+        state = State(1)
+
+        class Payload(bytearray):
+            def __buffer__(self, flags):
+                state.append(0)
+                return super().__buffer__(flags)
+
+        iv = bytearray(self.iv)
+        with self.assertRaisesRegex(RuntimeError, "state buffer was resized"):
+            tgcryptors.ctr256_encrypt(Payload(17), self.key, iv, state)
+        self.assertEqual(iv, self.iv)
+        self.assertEqual(state[:], bytearray(2))
+        iv.append(0)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux address-space limits")
     def test_mutable_snapshot_allocation_failure_raises_memory_error(self):
         # A separate process limits only its own address space. Rust Vec::to_vec

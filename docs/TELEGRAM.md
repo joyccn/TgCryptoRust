@@ -32,9 +32,9 @@ functions use a private IV copy. `Ige256` retains both blocks between calls.
 Use separate objects for encryption and decryption and a fresh derived IV for
 each independent MTProto message.
 
-For MTProto 2, the client-to-server direction uses `x = 0`; server-to-client
-uses `x = 8`. With a Telegram authorization key and the received/generated
-16-byte `msg_key`, the SHA-256 derivation is:
+For MTProto 2 client/server messages, client-to-server uses `x = 0` and
+server-to-client uses `x = 8`. With a 256-byte Telegram authorization key and
+the 16-byte `msg_key`, the SHA-256 derivation is as follows.
 
 ```text
 a = SHA256(msg_key || auth_key[x : x+36])
@@ -45,18 +45,22 @@ aes_iv  = b[0:8] || a[8:24] || b[24:32]
 msg_key = SHA256(auth_key[88+x : 120+x] || padded_plaintext)[8:24]
 ```
 
-Here `padded_plaintext` includes the salt, session ID, message ID, sequence
-number, body length, body and random padding. Padding contains 12 through 1024
-bytes, and the complete plaintext must align to 16 bytes. The serialized body
-length must align to four bytes. MTProto padding is not PKCS#7 and is included
-when recomputing `msg_key`.
+The MTProto message has an 8-byte `auth_key_id` (the final eight bytes of
+`SHA1(auth_key)`) and a 16-byte `msg_key` followed by the IGE ciphertext.
+The client passes only the ciphertext to IGE after removing the enclosing
+transport framing. The encrypted plaintext
+contains the salt, session ID, message ID, sequence number, body length, body,
+and random padding. The padding is 12 through 1024 bytes, including enough
+bytes to align the complete plaintext to 16 bytes. The serialized body length
+must align to four bytes. Recompute `msg_key` over the entire decrypted
+plaintext, including its padding.
 
-An implementation receiving a message must check the message key using a
-constant-time comparison, then validate lengths, padding, session/salt, message
-ID/time/direction, sequence and replay rules before dispatching the body. Do
-not substitute a cipher round-trip test for these checks. This library does not
-expose a partial `pack_message`/`unpack_message` API that would imply that those
-checks have been performed.
+On receive, validate framing and the authorization key selection before IGE
+decryption. Verify the recomputed message key with a constant-time comparison
+and validate decrypted lengths, padding, session and salt, message ID and time,
+direction, sequence, and replay rules before dispatching the body. These checks
+belong to the client. Secret Chat messages use a separate framing and direction
+convention.
 
 ## Generic CTR and TgCrypto compatibility
 
@@ -82,6 +86,22 @@ Callers must prevent counter-space exhaustion and must never use the same
 key/counter keystream for different plaintexts. Backend acceleration and Rayon
 parallelism do not change the stream's counter ordering.
 
+## Obfuscated TCP transport
+
+The client maintains separate CTR states for outgoing and incoming bytes.
+TDLib takes the outgoing key and IV from `header[8:56]` and the incoming key
+and IV from the same slice of the reversed 64-byte header. Each
+slice starts with the 32-byte key and ends with the 16-byte IV. The proxy
+variant also mixes the proxy secret into each key.
+
+The outgoing CTR stream encrypts the entire 64-byte header. The client sends
+the first 56 bytes of the original header followed by the last eight bytes of
+the encrypted header. The next outgoing byte therefore starts at keystream
+offset 64, and the incoming CTR state starts at offset zero. Continue each
+stream across frames on that connection. `Ctr256` can maintain this state while
+the client handles the header, transport flags, framing, and proxy handshake.
+[TDLib obfuscated transport](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/mtproto/TcpTransport.cpp#L84-L142)
+
 ## CDN file ranges
 
 Telegram CDN ranges have a specific IV rule. For an aligned starting byte
@@ -106,10 +126,11 @@ The Rust helper returns `Result<[u8; 16], CdnOffsetError>`. Python raises
 `ValueError` for invalid alignment/counter-domain/IV length and `OverflowError`
 when an offset cannot be represented as an unsigned 64-bit integer.
 
-The helper validates the starting offset, not the complete download length.
-Keep `offset + len(ciphertext) <= 2**36` for the range. A final chunk can have
-an arbitrary length; a request starting inside a block must fetch/decrypt from
-an aligned boundary and discard its leading bytes.
+The helper validates the starting offset. To stay within the counter space,
+require `offset + len(ciphertext) <= 2**36` and apply Telegram's download
+request limits separately. CTR can decrypt a partial final block. For a slice that
+starts inside an AES block, decrypt from an aligned boundary and discard the
+preceding plaintext bytes.
 
 The example only performs decryption. Buffer the relevant plaintext range and
 verify SHA-256 against authenticated origin-supplied `fileHash` metadata before
@@ -131,10 +152,11 @@ ciphertext = AES_256_CBC(aes_key, aes_iv, padded_value)
 ```
 
 The prefix's first byte encodes its complete length, including that byte.
-The documented prefix-length domain is 32 through 255; choose a prefix length
-that makes the complete plaintext a multiple of 16 bytes. TDLib's generator
-uses a random 32–47-byte prefix for that alignment. No PKCS#7 padding is added
-or removed by CBC.
+The documented prefix-length domain is 32 through 255. TDLib chooses the
+shortest length of at least 32 bytes that aligns the complete plaintext to
+16 bytes. That gives a prefix of 32–47 bytes, with random bytes after the
+length byte. CBC processes those bytes as part of the plaintext.
+[TDLib prefix generation](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/telegram/SecureStorage.cpp#L83-L89)
 
 After decrypting, check the prefix length and payload bounds and verify the
 SHA-256 of the complete padded value against its trusted hash before returning
@@ -156,19 +178,21 @@ were implemented independently; WarpCrypto source was not copied. Its broader
 MTProto packing/KDF surface does not establish complete protocol validation in
 this library.
 
-The live Telegram specification pages were denied by the development network
-proxy. Protocol details above were cross-checked with authoritative TDLib source
-at a fixed revision; this review is not a live Telegram interoperability test:
+The development network proxy denied access to the live Telegram
+specification pages. The protocol details were cross-checked against the TDLib
+implementation at `d18edaa`.
 
-- [IGE and generic AES modes](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/tdutils/td/utils/crypto.cpp#L465)
-- [MTProto 2 KDF](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/mtproto/KDF.cpp#L76)
-- [MTProto message authentication and padding](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/mtproto/Transport.cpp#L215)
-- [CDN counter construction](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/telegram/files/FileDownloader.cpp#L255)
-- [CDN hash verification](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/telegram/files/FileDownloader.cpp#L330)
-- [Passport secure storage](https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/telegram/SecureStorage.cpp#L340)
+- [IGE and generic AES modes](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/tdutils/td/utils/crypto.cpp#L476-L596)
+- [MTProto 2 KDF](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/mtproto/KDF.cpp#L74-L104)
+- [Client/server encrypted message layout](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/mtproto/Transport.cpp#L36-L75)
+- [MTProto message authentication and padding](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/mtproto/Transport.cpp#L215-L290)
+- [CDN counter construction](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/telegram/files/FileDownloader.cpp#L255-L265)
+- [CDN hash verification](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/telegram/files/FileDownloader.cpp#L329-L382)
+- [Passport secure storage](https://github.com/tdlib/td/blob/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/telegram/SecureStorage.cpp#L340-L362)
 
-Published specifications remain the integration references:
+See the published specifications for integration details.
 [MTProto 2](https://core.telegram.org/mtproto/description),
+[MTProto transports](https://core.telegram.org/mtproto/mtproto-transports),
 [CDN](https://core.telegram.org/cdn), and
 [Passport](https://core.telegram.org/passport/encryption).
 See [SECURITY.md](../SECURITY.md) for implementation limits and

@@ -262,11 +262,11 @@ ship the same native objects and type information.
 - **`python/tgcrypto`** — Compatibility shim re-exporting `tgcryptors` for existing imports.
 - **`tests/`** — Python unit tests covering the public API.
 
-RustCrypto AES selects AES-NI on supported x86 CPUs and ARM AES instructions on
-supported ARM CPUs at runtime. Other platforms use a constant-time fixsliced
-software implementation, including during key expansion. Expanded keys are
-zeroized on drop. `runtime_info()` reports the selected backend and whether
-hardware acceleration is active.
+RustCrypto AES selects VAES or AES-NI on supported x86 CPUs and ARM AES
+instructions on supported ARM CPUs at runtime. Other platforms use a
+constant-time fixsliced software implementation, including during key
+expansion. Expanded keys are zeroized on drop. `runtime_info()` reports the
+backend family and whether hardware acceleration is active.
 
 See [security and protocol boundaries](SECURITY.md) before integrating these
 primitives. This package supplies AES modes, not a complete Telegram/TDLib client.

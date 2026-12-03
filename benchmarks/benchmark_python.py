@@ -68,7 +68,11 @@ def main() -> None:
         "source_revision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], text=True
         ).strip(),
-        "source_dirty": subprocess.run(["git", "diff", "--quiet"], check=False).returncode != 0,
+        "source_dirty": bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain=v1", "--untracked-files=normal"], text=True
+            )
+        ),
         "unit": "microseconds_per_call",
         "python": platform.python_version(),
         "platform": platform.platform(),

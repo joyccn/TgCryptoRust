@@ -1,5 +1,45 @@
 # Dependency and implementation review
 
+## Review after 2.0.1
+
+The review started from tag `v2.0.1` (`323f1e3`). The Telegram guide was
+checked against TDLib `d18edaa`, including client/server IGE framing, the
+outbound obfuscated TCP header's CTR offset, CDN counter suffix replacement,
+and the Passport random-prefix length calculation. OpenSSL fixtures exercise
+both MTProto 2 directions, a CDN range with a nonzero block counter and a
+partial final block, and a Passport secure value. These are offline fixtures
+using synthetic data. The proxy returned HTTP 403 for the published Telegram
+specification pages. [Protocol guide and pinned sources](TELEGRAM.md)
+
+The Python CTR binding now validates both mutable carry targets under their
+critical sections before committing either write. The regression uses a
+`bytearray` subclass that exports different storage and resizes the state
+between its snapshot and write-back. The extension declares its GIL
+requirement. The retained Python IGE chaining state, which includes the
+previous plaintext block, is zeroized when the object drops.
+
+WarpCrypto `d6adf6f` uses the AES backend's parallel width and retains residual
+keystream for its own CTR stream type. Its wider MTProto helpers implement KDF
+and message packing. The receive code compares message keys with ordinary
+slice equality and the packing code discards the randomness provider's error.
+TgCryptoRust continues to leave authenticated framing and session validation
+to the client. Optimizations use RustCrypto's safe backend interfaces and
+native schedule zeroization. The WarpCrypto speed figures compare it with the
+C TgCrypto package. [Reviewed source](https://github.com/rjriajul/WarpCrypto/tree/d6adf6fd4d02b5881d8d6c5538c33444c23f5109)
+
+`cargo audit` 0.22.2 scanned 93 locked dependencies against 1,597 advisories and
+reported zero vulnerabilities or warnings. Coverage is limited to the
+advisory database. [RustSec database revision](https://github.com/RustSec/advisory-db/tree/9afcb8773b181437b23d6cb3bed67e416adb0e66)
+
+On Linux x86_64, the release suite passed 23 unit and 7 integration tests on
+each of hardware AES and forced-software AES. CPython 3.15.2 passed 38 tests
+with both the editable extension and a separately installed manylinux wheel.
+The installed wheel
+exposes both import names and their PEP 561 files. A CPython 3.15.2t wheel
+enabled the interpreter's GIL on import, as declared. Rustfmt, stable Clippy
+with warnings denied, the Rust 1.89 all-targets/all-features check, and the
+frozen Python lock check passed.
+
 ## Python 3.9 retirement
 
 Current package metadata and CI support CPython 3.10–3.15. Python 3.9 was
@@ -15,7 +55,7 @@ as expected. A Python 3.9 resolver correctly rejected the new sdist because of
 its `>=3.10,<3.16` requirement. Actionlint and metadata/matrix/count checks pass
 for all three workflows and the 31-distribution release set.
 
-## Unreleased Telegram/performance follow-up
+## Telegram and performance review for 2.0.1
 
 This follow-up starts from `74b216b7cff77a73cf9c984a15ec7703ba454025`.
 Changes were implemented independently after reviewing WarpCrypto and TDLib;

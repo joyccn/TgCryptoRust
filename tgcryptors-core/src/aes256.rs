@@ -57,6 +57,16 @@ impl ExpandedKey {
     ) {
         self.cipher.decrypt_with_backend(closure);
     }
+
+    #[inline]
+    pub(crate) fn decrypt_blocks(&self, data: &[u8], dest: &mut [u8]) {
+        let (input, input_tail) = aes::Block::slice_as_chunks(data);
+        let (output, output_tail) = aes::Block::slice_as_chunks_mut(dest);
+        debug_assert!(input_tail.is_empty() && output_tail.is_empty());
+        self.cipher
+            .decrypt_blocks_b2b(input, output)
+            .expect("equal block counts");
+    }
 }
 
 /// Whether this build uses hardware AES on the current CPU.
@@ -110,7 +120,7 @@ pub fn decrypt_block_x4(input: &[u8; 64], output: &mut [u8; 64], ek: &ExpandedKe
         .expect("equal block counts");
 }
 
-/// Encrypt eight blocks together to fill hardware AES instruction lanes.
+/// Encrypt eight blocks together to fill the AES-NI backend's parallel batch.
 #[inline]
 pub fn encrypt_block_x8(input: &[u8; 128], output: &mut [u8; 128], ek: &ExpandedKey) {
     let (input, _) = aes::Block::slice_as_chunks(input);

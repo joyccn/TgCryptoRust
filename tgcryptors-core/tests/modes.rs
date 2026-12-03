@@ -178,7 +178,8 @@ fn ctr256_parallel_boundaries_and_full_counter_carry() {
     for initial_counter in [u64::MAX as u128 - 2, u128::MAX - 2] {
         for offset in 0..16u8 {
             for len in [
-                0, 1, 15, 16, 17, 63, 64, 65, 127, 128, 129, 255, 256, 257, 262143, 262144, 262145,
+                0, 1, 15, 16, 17, 63, 64, 65, 127, 128, 129, 255, 256, 257, 464, 480, 496, 1008,
+                1024, 1040, 262143, 262144, 262145,
             ] {
                 let data: Vec<u8> = (0..len).map(|i| i as u8).collect();
                 let mut output = vec![0; len];
@@ -217,15 +218,22 @@ fn cbc256_parallel_decryption_matches_block_oracle() {
     let key = hex::<32>(KEY);
     let dk = ExpandedKey::new_decrypt(&key);
     let initial_iv = hex::<16>("000102030405060708090a0b0c0d0e0f");
-    for len in [65520, 65536, 65552, 262128, 262144, 262160, 327696] {
+    for len in [
+        16, 112, 128, 144, 464, 480, 496, 1008, 1024, 1040, 65520, 65536, 65552, 262128, 262144,
+        262160, 327696,
+    ] {
         // Nonrepeating-at-chunk-boundary ciphertext detects an incorrect
         // previous-block IV at the start of a Rayon chunk.
-        let ciphertext: Vec<u8> = (0..len)
+        let input: Vec<u8> = (0..=len)
             .map(|i| ((i as u32).wrapping_mul(0x9e3779b9) >> 24) as u8)
             .collect();
+        // Byte slices can begin at an unaligned address even when their
+        // lengths are block-aligned.
+        let ciphertext = &input[1..];
         let mut iv = initial_iv;
-        let mut output = vec![0; len];
-        cbc256_decrypt_into(&ciphertext, &key, &mut iv, &mut output);
+        let mut output_storage = vec![0xa5; len + 2];
+        let output = &mut output_storage[1..len + 1];
+        cbc256_decrypt_into(ciphertext, &key, &mut iv, output);
         let mut previous = initial_iv;
         for (input, plaintext) in ciphertext
             .as_chunks::<16>()
@@ -243,5 +251,7 @@ fn cbc256_parallel_decryption_matches_block_oracle() {
             previous = *block;
         }
         assert_eq!(iv, previous);
+        assert_eq!(output_storage[0], 0xa5);
+        assert_eq!(output_storage[len + 1], 0xa5);
     }
 }

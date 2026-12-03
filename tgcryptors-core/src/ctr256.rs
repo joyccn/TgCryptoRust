@@ -6,6 +6,10 @@
 //! `iv` and the byte offset inside the current keystream block in `state`.
 
 use crate::aes256::{self, ExpandedKey, AES_BLOCK_SIZE};
+use aes::cipher::{
+    consts::U16, typenum::Unsigned, BlockCipherEncBackend, BlockCipherEncClosure, BlockSizeUser,
+    ParBlocks,
+};
 use rayon::prelude::*;
 
 const PARALLEL_THRESHOLD: usize = 256 * 1024; // 256 KB
@@ -160,89 +164,116 @@ fn ctr256_encrypt_internal(
     iv: &mut [u8; 16],
     state: &mut u8,
 ) {
-    let mut i = 0;
-    let len = data.len();
+    // A short slice benefits from single-block AES on VAES backends: there are
+    // too few blocks for their widest batch, so skip building wide round keys.
+    const WIDE_BATCH_BYTES: usize = 64 * AES_BLOCK_SIZE;
+    let leading_bytes = if *state == 0 {
+        0
+    } else {
+        AES_BLOCK_SIZE - usize::from(*state)
+    };
+    if data.len() >= leading_bytes + WIDE_BATCH_BYTES {
+        ek.encrypt_with_backend(CtrSlice::<true> {
+            data,
+            dest,
+            iv,
+            state,
+        });
+    } else {
+        ek.encrypt_with_backend(CtrSlice::<false> {
+            data,
+            dest,
+            iv,
+            state,
+        });
+    }
+}
 
-    if *state > 0 {
-        let mut chunk = [0u8; 16];
-        aes256::encrypt_block(iv, &mut chunk, ek);
+struct CtrSlice<'a, const WIDE: bool> {
+    data: &'a [u8],
+    dest: &'a mut [u8],
+    iv: &'a mut [u8; AES_BLOCK_SIZE],
+    state: &'a mut u8,
+}
 
-        while i < len && *state > 0 {
-            dest[i] = data[i] ^ chunk[*state as usize];
-            *state = (*state + 1) % 16;
-            i += 1;
-            if *state == 0 {
-                increment_counter(iv);
-                break;
+impl<const WIDE: bool> BlockSizeUser for CtrSlice<'_, WIDE> {
+    type BlockSize = U16;
+}
+
+impl<const WIDE: bool> BlockCipherEncClosure for CtrSlice<'_, WIDE> {
+    #[inline]
+    fn call<B: BlockCipherEncBackend<BlockSize = U16>>(self, backend: &B) {
+        let Self {
+            data,
+            dest,
+            iv,
+            state,
+        } = self;
+        let mut counter = u128::from_be_bytes(*iv);
+        let mut start = 0;
+        if *state != 0 {
+            let offset = usize::from(*state);
+            start = data.len().min(AES_BLOCK_SIZE - offset);
+            let mut keystream = aes::Block::from(*iv);
+            backend.encrypt_block_inplace(&mut keystream);
+            xor_bytes(&data[..start], &keystream[offset..], &mut dest[..start]);
+            *state += start as u8;
+            if usize::from(*state) == AES_BLOCK_SIZE {
+                *state = 0;
+                counter = counter.wrapping_add(1);
             }
         }
+
+        let (input_blocks, input_tail) = data[start..].as_chunks::<AES_BLOCK_SIZE>();
+        let (output_blocks, output_tail) = dest[start..].as_chunks_mut::<AES_BLOCK_SIZE>();
+        let width = B::ParBlocksSize::USIZE;
+        if WIDE || width <= 8 {
+            let mut keystream = ParBlocks::<B>::default();
+            for (input, output) in input_blocks
+                .chunks(width)
+                .zip(output_blocks.chunks_mut(width))
+            {
+                for (offset, block) in keystream[..input.len()].iter_mut().enumerate() {
+                    *block = aes::Block::from(counter.wrapping_add(offset as u128).to_be_bytes());
+                }
+                if input.len() == width {
+                    backend.encrypt_par_blocks_inplace(&mut keystream);
+                } else {
+                    backend.encrypt_tail_blocks_inplace(&mut keystream[..input.len()]);
+                }
+                for ((input, output), mask) in input.iter().zip(output).zip(keystream.iter()) {
+                    *output = xor_block(*input, *mask);
+                }
+                counter = counter.wrapping_add(input.len() as u128);
+            }
+        } else {
+            for (input, output) in input_blocks.iter().zip(output_blocks) {
+                let mut block = aes::Block::from(counter.to_be_bytes());
+                backend.encrypt_block_inplace(&mut block);
+                *output = xor_block(*input, block);
+                counter = counter.wrapping_add(1);
+            }
+        }
+
+        *iv = counter.to_be_bytes();
+        if !input_tail.is_empty() {
+            let mut keystream = aes::Block::from(*iv);
+            backend.encrypt_block_inplace(&mut keystream);
+            xor_bytes(input_tail, &keystream, output_tail);
+            *state = input_tail.len() as u8;
+        }
     }
+}
 
-    // Eight independent blocks fill the hardware backend's parallel lanes.
-    // Keep the x4 path below for shorter tails.
-    while i + 128 <= len {
-        let mut ivs = [0u8; 128];
-        let counter = u128::from_be_bytes(*iv);
-        for (offset, block) in ivs
-            .as_chunks_mut::<AES_BLOCK_SIZE>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            *block = counter.wrapping_add(offset as u128).to_be_bytes();
-        }
-        *iv = counter.wrapping_add(8).to_be_bytes();
-        let mut keystream = [0u8; 128];
-        aes256::encrypt_block_x8(&ivs, &mut keystream, ek);
-        for j in 0..128 {
-            dest[i + j] = data[i + j] ^ keystream[j];
-        }
-        i += 128;
-    }
+#[inline]
+fn xor_block(input: [u8; AES_BLOCK_SIZE], mask: aes::Block) -> [u8; AES_BLOCK_SIZE] {
+    (u128::from_ne_bytes(input) ^ u128::from_ne_bytes(mask.into())).to_ne_bytes()
+}
 
-    // Batch four counter blocks for a shorter tail.
-    while i + 64 <= len {
-        let mut ivs = [0u8; 64];
-        let counter = u128::from_be_bytes(*iv);
-        for (offset, block) in ivs
-            .as_chunks_mut::<AES_BLOCK_SIZE>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            *block = counter.wrapping_add(offset as u128).to_be_bytes();
-        }
-        *iv = counter.wrapping_add(4).to_be_bytes();
-
-        let mut keystream = [0u8; 64];
-        aes256::encrypt_block_x4(&ivs, &mut keystream, ek);
-
-        for j in 0..64 {
-            dest[i + j] = data[i + j] ^ keystream[j];
-        }
-        i += 64;
-    }
-
-    while i + 16 <= len {
-        let mut keystream = [0u8; 16];
-        aes256::encrypt_block(iv, &mut keystream, ek);
-        increment_counter(iv);
-
-        for j in 0..16 {
-            dest[i + j] = data[i + j] ^ keystream[j];
-        }
-        i += 16;
-    }
-
-    if i < len {
-        let mut keystream = [0u8; 16];
-        aes256::encrypt_block(iv, &mut keystream, ek);
-
-        while i < len {
-            dest[i] = data[i] ^ keystream[*state as usize];
-            *state += 1;
-            i += 1;
-        }
+#[inline]
+fn xor_bytes(input: &[u8], keystream: &[u8], output: &mut [u8]) {
+    for ((input, mask), output) in input.iter().zip(keystream).zip(output) {
+        *output = *input ^ *mask;
     }
 }
 

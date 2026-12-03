@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Select the AES backend once per CBC encryption or CTR slice and use its
+  parallel width for CTR and CBC decryption, with a short CTR path for VAES.
+- Validate both mutable CTR carry buffers before writing either one, including
+  when a `bytearray` subclass exports storage that leaves its own buffer unpinned.
+- Declare the Python extension's GIL requirement and zeroize the retained
+  Python IGE chaining state when its stream object is dropped.
+- Clarify MTProto 2, obfuscated TCP, CDN and Passport integration and add
+  independent OpenSSL fixtures for the Telegram cipher inputs.
+
+## 2.0.1
+
 - Drop Python 3.9 support after the Ubuntu 26.04 setup-python compatibility
   failure. The supported range is now CPython 3.10–3.15; CI/release matrices
   and distribution checks cover 30 wheels plus one source distribution.

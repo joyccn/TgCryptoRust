@@ -53,6 +53,19 @@ class TelegramCdnTests(unittest.TestCase):
                 )
                 self.assertEqual(actual, data[offset : offset + 65])
 
+    def test_cdn_range_matches_openssl_ctr_vector(self) -> None:
+        key = bytes(range(32))
+        server_iv = bytes(range(16))
+        offset = 0x12345678 * 16
+        plaintext = b"Telegram CDN range at a block index.\x00"
+        # OpenSSL enc -aes-256-ctr with IV 000102030405060708090a0b12345678.
+        ciphertext = bytes.fromhex(
+            "2a69f4677f9e56a94544cccc9d5cc325d50337f03122ad7a51dfc58aba8112fc"
+            "932d561818"
+        )
+        iv = tgcryptors.cdn256_iv(server_iv, offset)
+        self.assertEqual(tgcrypto.ctr256_decrypt(ciphertext, key, iv, b"\x00"), plaintext)
+
 
 if __name__ == "__main__":
     unittest.main()

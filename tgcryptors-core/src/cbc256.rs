@@ -2,11 +2,37 @@
 //!
 //! Telegram uses this mode for passport credentials.
 
-use crate::aes256::{self, ExpandedKey, AES_BLOCK_SIZE};
+use crate::aes256::{ExpandedKey, AES_BLOCK_SIZE};
+use aes::cipher::{consts::U16, BlockCipherEncBackend, BlockCipherEncClosure, BlockSizeUser};
 use rayon::prelude::*;
 
 const PARALLEL_THRESHOLD: usize = 256 * 1024; // 256 KB
 const CHUNK_SIZE: usize = 64 * 1024; // 64 KB per thread
+
+struct CbcEncrypt<'a> {
+    data: &'a [[u8; AES_BLOCK_SIZE]],
+    dest: &'a mut [[u8; AES_BLOCK_SIZE]],
+    iv: &'a mut [u8; AES_BLOCK_SIZE],
+}
+
+impl BlockSizeUser for CbcEncrypt<'_> {
+    type BlockSize = U16;
+}
+
+impl BlockCipherEncClosure for CbcEncrypt<'_> {
+    #[inline]
+    fn call<B: BlockCipherEncBackend<BlockSize = U16>>(self, backend: &B) {
+        let mut chain = aes::Block::from(*self.iv);
+        for (input, output) in self.data.iter().zip(self.dest) {
+            for (byte, input_byte) in chain.iter_mut().zip(input) {
+                *byte ^= input_byte;
+            }
+            backend.encrypt_block_inplace(&mut chain);
+            output.copy_from_slice(&chain);
+        }
+        self.iv.copy_from_slice(&chain);
+    }
+}
 
 /// Encrypt aligned data into `dest` and update `iv` to the last ciphertext block.
 ///
@@ -43,21 +69,13 @@ pub fn cbc256_encrypt_into_ek(data: &[u8], ek: &ExpandedKey, iv: &mut [u8; 16], 
         "Data length must be a multiple of {AES_BLOCK_SIZE} bytes, got {len}",
     );
 
-    let mut i = 0;
-    while i < len {
-        let mut block = [0u8; AES_BLOCK_SIZE];
-        for j in 0..AES_BLOCK_SIZE {
-            block[j] = data[i + j] ^ iv[j];
-        }
-
-        let mut out_block = [0u8; AES_BLOCK_SIZE];
-        aes256::encrypt_block(&block, &mut out_block, ek);
-
-        dest[i..i + AES_BLOCK_SIZE].copy_from_slice(&out_block);
-        iv.copy_from_slice(&out_block);
-
-        i += AES_BLOCK_SIZE;
-    }
+    // CBC encryption depends on the preceding block. Select the AES backend
+    // once and keep the chaining block in the loop.
+    ek.encrypt_with_backend(CbcEncrypt {
+        data: data.as_chunks().0,
+        dest: dest.as_chunks_mut().0,
+        iv,
+    });
 }
 
 /// Decrypt aligned data into `dest` and update `iv` to the last ciphertext block.
@@ -95,9 +113,6 @@ pub fn cbc256_decrypt_into_ek(data: &[u8], dk: &ExpandedKey, iv: &mut [u8; 16], 
         "Data length must be a multiple of {AES_BLOCK_SIZE} bytes, got {len}",
     );
 
-    let mut next_iv = [0u8; 16];
-    next_iv.copy_from_slice(&data[len - 16..len]);
-
     if len < PARALLEL_THRESHOLD {
         cbc256_decrypt_internal(data, dest, dk, iv);
     } else {
@@ -106,95 +121,34 @@ pub fn cbc256_decrypt_into_ek(data: &[u8], dk: &ExpandedKey, iv: &mut [u8; 16], 
             .for_each(|(chunk_idx, dest_chunk)| {
                 let start = chunk_idx * CHUNK_SIZE;
                 let end = start + dest_chunk.len();
-                let data_chunk = &data[start..end];
-
-                let mut local_iv = [0u8; 16];
-                if chunk_idx == 0 {
-                    local_iv.copy_from_slice(iv);
+                let local_iv: &[u8] = if chunk_idx == 0 {
+                    &*iv
                 } else {
                     // CBC decryption needs the previous ciphertext block as the local IV.
-                    local_iv.copy_from_slice(&data[start - 16..start]);
-                }
-
-                cbc256_decrypt_internal(data_chunk, dest_chunk, dk, &mut local_iv);
+                    &data[start - AES_BLOCK_SIZE..start]
+                };
+                cbc256_decrypt_internal(&data[start..end], dest_chunk, dk, local_iv);
             });
     }
 
-    iv.copy_from_slice(&next_iv);
+    iv.copy_from_slice(&data[len - AES_BLOCK_SIZE..]);
 }
 
 /// Decrypt one aligned CBC slice.
 ///
 /// `initial_iv` must be the ciphertext block that precedes `data`, or the
 /// external IV for the first slice.
-fn cbc256_decrypt_internal(
-    data: &[u8],
-    dest: &mut [u8],
-    dk: &ExpandedKey,
-    initial_iv: &mut [u8; 16],
-) {
-    let len = data.len();
-    let mut i = 0;
-
-    let mut prev_c = *initial_iv;
-
-    // Feed eight independent ciphertext blocks to the backend together;
-    // four-block batches otherwise use its scalar tail path on AES-NI.
-    while i + 128 <= len {
-        let mut cipher_blocks = [0u8; 128];
-        cipher_blocks.copy_from_slice(&data[i..i + 128]);
-        let mut plain_blocks = [0u8; 128];
-        aes256::decrypt_block_x8(&cipher_blocks, &mut plain_blocks, dk);
-        for j in 0..16 {
-            dest[i + j] = plain_blocks[j] ^ prev_c[j];
-        }
-        for j in 16..128 {
-            dest[i + j] = plain_blocks[j] ^ cipher_blocks[j - 16];
-        }
-        prev_c.copy_from_slice(&cipher_blocks[112..128]);
-        i += 128;
+fn cbc256_decrypt_internal(data: &[u8], dest: &mut [u8], dk: &ExpandedKey, initial_iv: &[u8]) {
+    // Decrypt independent blocks directly into dest, at the backend's batch
+    // width. Finish CBC by XORing with the preceding ciphertext block.
+    dk.decrypt_blocks(data, dest);
+    let (first_block, remaining) = dest.split_at_mut(AES_BLOCK_SIZE);
+    for (byte, &chain) in first_block.iter_mut().zip(initial_iv) {
+        *byte ^= chain;
     }
-
-    while i + 64 <= len {
-        let mut cipher_blocks = [0u8; 64];
-        cipher_blocks.copy_from_slice(&data[i..i + 64]);
-
-        let mut plain_blocks = [0u8; 64];
-        aes256::decrypt_block_x4(&cipher_blocks, &mut plain_blocks, dk);
-
-        for j in 0..16 {
-            dest[i + j] = plain_blocks[j] ^ prev_c[j];
-        }
-        for j in 0..16 {
-            dest[i + 16 + j] = plain_blocks[16 + j] ^ cipher_blocks[j];
-        }
-        for j in 0..16 {
-            dest[i + 32 + j] = plain_blocks[32 + j] ^ cipher_blocks[16 + j];
-        }
-        for j in 0..16 {
-            dest[i + 48 + j] = plain_blocks[48 + j] ^ cipher_blocks[32 + j];
-        }
-
-        prev_c.copy_from_slice(&cipher_blocks[48..64]);
-        i += 64;
+    for (byte, &chain) in remaining.iter_mut().zip(data) {
+        *byte ^= chain;
     }
-
-    while i + 16 <= len {
-        let mut cipher_block = [0u8; 16];
-        cipher_block.copy_from_slice(&data[i..i + 16]);
-
-        let mut plain_block = [0u8; 16];
-        aes256::decrypt_block(&cipher_block, &mut plain_block, dk);
-
-        for j in 0..16 {
-            dest[i + j] = plain_block[j] ^ prev_c[j];
-        }
-
-        prev_c = cipher_block;
-        i += 16;
-    }
-
-    *initial_iv = prev_c;
 }
 
 /// Encrypt aligned data and return the ciphertext.

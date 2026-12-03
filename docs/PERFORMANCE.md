@@ -1,10 +1,9 @@
 # Performance measurements
 
-TgCryptoRust 2.0.0 uses RustCrypto AES and batches eight independent blocks for
-CTR and CBC decryption. This fills the backend's AES-NI parallel lanes; the
-four-block remainder remains available for shorter inputs. Short Python calls
-also avoid releasing and reacquiring the GIL below 16 KiB. Safety checks, output
-initialization, and key zeroization remain enabled.
+CTR and CBC decryption can process independent AES blocks in batches. The
+batch width depends on the RustCrypto backend and the input length. Short
+Python calls avoid releasing and reacquiring the GIL below 16 KiB. Safety
+checks, output initialization, and key zeroization remain enabled.
 
 ## Reproduce
 
@@ -30,6 +29,79 @@ cargo bench -p tgcryptors-core --bench benchmark --locked
 The `preexpanded` group reuses a key and output buffer. Other groups include key
 expansion and allocation. Sizes include small messages and bulk transfers rather
 than only very large buffers.
+
+## Backend-width batching after 2.0.1
+
+CBC encryption selects the backend once and carries the chaining block through
+the loop. CBC decryption uses the backend's bulk API to decrypt directly into
+the output, then XORs each block with its preceding ciphertext. CTR selects
+the backend once per sequential slice and generates counters for its parallel
+lanes. Short CTR slices skip wide-key setup on VAES. The 256 KiB Rayon
+thresholds and 64 KiB chunk sizes are unchanged.
+
+Criterion compared `323f1e3` with this change on Linux x86_64, AMD EPYC 9V74
+with VAES512, Rust 1.100.1, RustCrypto AES 0.9.4, and four Rayon threads. These
+are point estimates in microseconds per call with an expanded key and a reused
+output buffer. Each case used 30 samples, 0.5 seconds of warm-up and at least
+0.75 seconds of measurement.
+
+| Operation | Input | 2.0.1 (µs) | Updated (µs) |
+| --- | ---: | ---: | ---: |
+| CBC encrypt | 64 B | 0.0578 | 0.0302 |
+| CBC encrypt | 1 KiB | 1.517 | 1.038 |
+| CBC encrypt | 16 KiB | 25.35 | 18.92 |
+| CBC encrypt | 256 KiB | 465.0 | 284.2 |
+| CBC encrypt | 1 MiB | 1,874 | 1,096 |
+| CBC decrypt | 64 B | 0.0634 | 0.0163 |
+| CBC decrypt | 1 KiB | 0.467 | 0.102 |
+| CBC decrypt | 16 KiB | 6.639 | 1.618 |
+| CBC decrypt | 256 KiB | 107.5 | 59.20 |
+| CBC decrypt | 1 MiB | 258.4 | 82.71 |
+| CTR | 64 B | 0.0465 | 0.0186 |
+| CTR | 1 KiB | 0.401 | 0.167 |
+| CTR | 16 KiB | 5.870 | 2.426 |
+| CTR | 256 KiB | 97.69 | 61.35 |
+| CTR | 1 MiB | 201.5 | 98.86 |
+
+With `RUSTFLAGS='--cfg aes_backend="soft"'` on the same host, CBC decryption
+improved from 7.04 to 5.55 µs at 1 KiB and from 118.1 to 84.3 µs at 16 KiB.
+CTR at 64 B took 0.567 µs before and 0.592 µs after. Criterion detected a
+roughly 5% regression in that case. The 1 and 16 KiB CTR results and the CBC
+encryption comparisons showed no material change at this run's 5% noise
+threshold.
+
+Run the command on the baseline and updated sources with the same Criterion
+output directory and hardware settings. For the baseline, use
+`--save-baseline release-2.0.1` in place of `--baseline release-2.0.1`.
+
+```sh
+RAYON_NUM_THREADS=4 cargo bench -p tgcryptors-core --bench benchmark --locked -- \
+  'preexpanded/(ctr|cbc_encrypt|cbc_decrypt)/(64|1024|16384|262144|1048576)$' \
+  --sample-size 30 --warm-up-time 0.5 --measurement-time 0.75 --baseline release-2.0.1
+```
+
+The Python benchmark used CPython 3.15.2, both editable native builds and the
+same CPU and Rayon settings. The script ran twice per build in baseline,
+updated, updated, baseline order with five timing batches per run. The table
+uses the median of each pair of runs and includes Python calls and output
+allocation.
+
+| Python operation | Input | 2.0.1 (µs) | Updated (µs) |
+| --- | ---: | ---: | ---: |
+| CTR one-shot | 64 B | 0.279 | 0.284 |
+| CTR streaming | 64 B | 0.155 | 0.094 |
+| CTR streaming | 16 KiB | 7.361 | 2.537 |
+| CBC encrypt | 1 MiB | 1,633 | 1,095 |
+| CBC decrypt | 1 KiB | 0.645 | 0.348 |
+| CBC decrypt | 1 MiB | 249.0 | 104.0 |
+
+The broad run initially showed a slower 16 KiB IGE one-shot sample
+(34.71 to 40.01 µs). A targeted repeat on one pinned CPU produced median
+times of 33.55 µs before and 33.88 µs after, so the initial difference did
+not recur.
+
+The results cover synthetic calls on one shared cloud host. Application I/O,
+ARM performance, and Telegram network latency require separate measurements.
 
 ## Observed comparison
 
@@ -112,7 +184,7 @@ caller-owned buffers, and sizes may differ across builds and platforms.
 Full samples: [before](../benchmarks/results/python-inputs-before.json) and
 [after](../benchmarks/results/python-inputs-after.json).
 
-## Telegram handling follow-up (unreleased)
+## Telegram handling in 2.0.1
 
 CTR now generates each four/eight-block counter batch using full-width wrapping
 arithmetic instead of repeated bytewise carry loops. IGE selects RustCrypto's
@@ -140,9 +212,10 @@ Recorded estimates and commands:
 
 The final Python extension was also rebuilt and measured against baseline
 commit `74b216b` on CPython 3.14.10 with four Rayon threads and five timing
-batches. Both extensions report 2.0.0; labels, source revision/dirty state and
-AES version distinguish the unreleased build. These end-to-end samples include
-the dependency refresh, output allocation and Python/native call overhead.
+batches. Both extensions report 2.0.0. Labels, source revision/dirty state and
+AES version identify the development build measured before the 2.0.1 version
+bump. These end-to-end samples include the dependency refresh, output
+allocation and Python/native call overhead.
 
 | Python operation | Input | Before (µs) | After (µs) | Time change |
 | --- | ---: | ---: | ---: | ---: |
