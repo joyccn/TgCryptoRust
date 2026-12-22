@@ -1,5 +1,40 @@
 # Dependency refresh and compatibility review
 
+## Toolchain and dependency refresh for 2.1.1
+
+- **CPython 3.15.3** is the current 3.15 patch release (final in CPython's
+  `v3.15.3` `patchlevel.h`; uv's managed build ships OpenSSL 3.5.10). It is a
+  bugfix/security patch release with no C API changes relevant here: PyO3
+  0.30.1 already supports final Python 3.15, so no binding changes are needed.
+  `.python-version` pins 3.15.3 as the development interpreter; the supported
+  range is unchanged at CPython 3.10–3.15 (`>=3.10,<3.16`).
+- **Rust 1.100.1** (latest stable) is the build toolchain. Its changelog is a
+  point release fixing a 1.100.0 regression in `Iterator` inference from the
+  unstable `const Iterator` change; this project uses neither, so no code
+  changes are required. Rust 1.89 remains the workspace MSRV, set by the
+  RustCrypto AES dependency and verified by the MSRV CI job.
+- **uv 0.14.0** makes its content-addressed cache the default and enforces
+  index download-size limits and ZIP validation; neither affects this
+  project's lockfile or builds, but `uv.lock` was regenerated with it.
+- **Maturin 1.17.0** updates manylinux/musllinux policies, preserves Cargo's
+  cache tag, hardens the PEP 517 backend, and handles Cargo 1.100's new
+  intermediate-artifact layout. It is now the declared minimum and the
+  CI/release pin.
+- Direct Rust dependencies were checked on crates.io and already match the
+  latest stable versions: PyO3 0.30.1, RustCrypto AES 0.9.4, Rayon 1.12.0,
+  zeroize 1.9.2, Criterion 0.8.2. `cargo update` refreshed 12 compatible
+  transitive dependencies in `Cargo.lock` (autocfg, cc, cipher, cpufeatures,
+  find-msvc-tools, hybrid-array, libc, memchr, serde, serde_core,
+  serde_derive, serde_json); no direct dependency changed.
+- **GitHub Actions:** `softprops/action-gh-release` was updated from v3.0.6
+  to v3.1.0 (verified-before-publish asset checks; inputs and defaults
+  unchanged, and this workflow uploads one unique `dist/*` glob) and the
+  `dtolnay/rust-toolchain` stable-branch pin was advanced (`toolchain`
+  input became required upstream; every call site already sets it, and the
+  MSRV job still requests 1.89.0 explicitly). The remaining action pins
+  (checkout, setup-python, rust-cache, maturin-action, upload/download-artifact,
+  gh-action-pypi-publish) already matched their latest upstream releases.
+
 ## Dependency refresh for 2.1.0
 
 `zeroize` 1.9.2 is the runtime dependency update. It adds `zeroize_bytes`,

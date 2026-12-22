@@ -1,5 +1,17 @@
 # Dependency and implementation review
 
+## Review for 2.1.1
+
+This is a toolchain and dependency refresh with no cipher or API changes.
+Local validation on Linux x86_64 with Rust 1.100.1 passed Rustfmt, Clippy
+with warnings denied, and 23 unit plus 7 integration tests on each of
+hardware AES and forced-software AES. The native extension was built and
+tested on CPython 3.15.3, 3.14.11, 3.13.18, 3.12.16, 3.11.18, and 3.10.22:
+38 tests passed on each version, with the two Python 3.12+ buffer-hook
+tests skipped on 3.10 and 3.11 as expected. The frozen uv lock check passed
+with uv 0.14.0. `cargo audit` 0.23.0 scanned 93 locked dependencies against
+1,683 advisories and reported zero vulnerabilities or warnings.
+
 ## Review for 2.1.0
 
 The review started from tag `v2.0.1` (`323f1e3`). The Telegram guide was

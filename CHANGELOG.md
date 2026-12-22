@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.1 — 2026-12-22
+
+- Toolchain refresh: development now uses CPython 3.15.3 (pinned in
+  `.python-version`), uv 0.14.0, and Rust 1.100.1. Python 3.15 support is at
+  the 3.15.3 patch level; the supported range remains CPython 3.10–3.15.
+  Rust 1.89 remains the minimum toolchain. No public Python or Rust API
+  changes are included in this release.
+- Update Maturin to 1.17.0 (minimum in `pyproject.toml` and CI/release pins)
+  and refresh the Cargo and uv lockfiles. Direct Rust dependencies were
+  already at their latest stable versions (PyO3 0.30.1, RustCrypto AES 0.9.4,
+  Rayon 1.12.0, zeroize 1.9.2, Criterion 0.8.2); 12 compatible transitive
+  crates were updated (autocfg, cc, cipher, cpufeatures, find-msvc-tools,
+  hybrid-array, libc, memchr, serde, serde_core, serde_derive, serde_json).
+- Update GitHub Actions: `softprops/action-gh-release` to v3.1.0 and the
+  `dtolnay/rust-toolchain` stable pin. All other action pins already matched
+  their latest upstream releases.
+
 ## 2.1.0
 
 - Update `zeroize` to 1.9.2 and refresh 13 compatible transitive Rust

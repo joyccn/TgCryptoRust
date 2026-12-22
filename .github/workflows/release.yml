@@ -124,7 +124,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: build
-          maturin-version: "1.16.0"
+          maturin-version: "1.17.0"
           rust-toolchain: stable
           args: --release --locked --out dist --interpreter ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }}
           sccache: "true"
@@ -192,7 +192,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           command: build
-          maturin-version: "1.16.0"
+          maturin-version: "1.17.0"
           rust-toolchain: stable
           args: --release --locked --out dist --interpreter python${{ matrix.python }}
           sccache: "true"
@@ -221,7 +221,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
-          maturin-version: "1.16.0"
+          maturin-version: "1.17.0"
           rust-toolchain: stable
           args: --out dist
 
@@ -302,7 +302,7 @@ jobs:
           retention-days: 7
 
       - name: Publish GitHub Release and Verified Assets
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ needs.prepare.outputs.commit }}

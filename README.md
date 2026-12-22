@@ -23,8 +23,8 @@ It implements the cryptographic algorithms Telegram requires, namely:
 
 ## Requirements
 
-- Python 3.10 through 3.15 (including 3.15.2)
-- Rust 1.89+ (only when building from source)
+- Python 3.10 through 3.15 (including 3.15.3, the current patch release)
+- Rust 1.89+ (only when building from source; developed and tested with the latest stable toolchain)
 
 The release workflows build wheels for common desktop and server platforms.
 When no compatible published wheel is available, installation builds from source
@@ -317,17 +317,18 @@ Existing code that imports `tgcrypto` can remain unchanged.
 
 ## Development
 
-For a uv-managed interpreter, uv 0.13.12 provides a CPython 3.15.2 build
+For a uv-managed interpreter, uv 0.14.0 provides a CPython 3.15.3 build
 with the OpenSSL 3.5.10 security update. After updating uv, use
-`uv python install --reinstall 3.15.2` to refresh an existing managed
-3.15.2 installation. [uv 0.13.12 release notes](https://github.com/astral-sh/uv/releases/tag/0.13.12)
+`uv python install --reinstall 3.15.3` to refresh an existing managed
+3.15.3 installation; `.python-version` pins this interpreter for the
+project. [uv 0.14.0 release notes](https://github.com/astral-sh/uv/releases/tag/0.14.0)
 
 ```bash
-# Set up environment
-uv sync --frozen --python 3.15.2
+# Set up environment (uses the pinned CPython 3.15.3 from .python-version)
+uv sync --frozen
 
 # Build and install the native module
-uv run --with "maturin[patchelf]==1.16.0" maturin develop --release --locked
+uv run --with "maturin[patchelf]==1.17.0" maturin develop --release --locked
 
 # Run Python tests
 .venv/bin/python -m unittest discover -s tests -v
@@ -351,6 +352,15 @@ uv build --wheel
 ```
 
 ## Changelog
+
+### 2.1.1
+
+- Toolchain and dependency refresh with no API changes: CPython 3.15.3 is the
+  pinned development interpreter (supported range unchanged at 3.10–3.15),
+  built with uv 0.14.0, Rust 1.100.1, and Maturin 1.17.0. Rust 1.89 remains
+  the minimum toolchain. The Cargo and uv lockfiles and the GitHub Actions
+  pins (`softprops/action-gh-release` v3.1.0, `dtolnay/rust-toolchain`) were
+  refreshed; direct Rust dependencies were already at their latest versions.
 
 ### 2.1.0
 
